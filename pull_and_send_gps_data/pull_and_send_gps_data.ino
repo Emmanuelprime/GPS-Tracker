@@ -3,8 +3,8 @@
 #include <TinyGPS++.h>
 #include <ArduinoJson.h>
 
-const char* ssid = "Airtel 4G MiFi_80C1";
-const char* password = "55105322Gh$";
+const char* ssid = "YOUR_WIFI_SSID";
+const char* password = "YOUR_WIFI_PASSWORD";
 
 const char* websocket_server = "192.168.0.101";
 const int websocket_port = 8000;
