@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Live GPS Tracker</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <style>
+    body { margin: 0; padding: 0; }
+    #map { height: 100vh; width: 100%; }
+    #stats-panel {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: white;
+      padding: 15px;
+      border-radius: 8px;
+      box-shadow: 0 2px 10px rgba(0,0,0,0.3);
+      z-index: 1000;
+      max-width: 250px;
+      font-family: Arial, sans-serif;
+      font-size: 13px;
+    }
+    #stats-panel h3 {
+      margin: 0 0 10px 0;
+      font-size: 16px;
+    }
+    #stats-panel .stat {
+      margin: 5px 0;
+    }
+    #stats-panel .stat-label {
+      font-weight: bold;
+    }
+  </style>
+</head>
+
+<body>
+
+<div id="map"></div>
+<div id="stats-panel">
+  <h3>📊 Trip Stats</h3>
+  <div class="stat"><span class="stat-label">Points:</span> <span id="stat-points">0</span></div>
+  <div class="stat"><span class="stat-label">Avg Speed:</span> <span id="stat-avg-speed">0</span> km/h</div>
+  <div class="stat"><span class="stat-label">Max Speed:</span> <span id="stat-max-speed">0</span> km/h</div>
+  <div class="stat"><span class="stat-label">Avg Altitude:</span> <span id="stat-altitude">0</span> m</div>
+  <div class="stat"><span class="stat-label">Satellites:</span> <span id="stat-satellites">0</span></div>
+</div>
+
+<script>
+  // default view (Abuja)
+  var map = L.map('map').setView([9.0579, 7.4951], 13);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19
+  }).addTo(map);
+
+  var marker = L.marker([9.0579, 7.4951]).addTo(map);
+  var firstUpdate = true;
+  var routeLine = null;
+
+  // Load historical route trail
+  async function loadRoute() {
+    try {
+      const res = await fetch('/api/route?hours=24&limit=500');
+      const route = await res.json();
+      
+      if (route.length > 0) {
+        const latlngs = route.map(p => [p.lat, p.lon]);
+        
+        // Remove old route line if exists
+        if (routeLine) {
+          map.removeLayer(routeLine);
+        }
+        
+        // Draw route trail
+        routeLine = L.polyline(latlngs, {
+          color: '#3388ff',
+          weight: 3,
+          opacity: 0.7
+        }).addTo(map);
+        
+        // Fit map to show entire route on first load
+        if (firstUpdate && latlngs.length > 1) {
+          map.fitBounds(routeLine.getBounds());
+          firstUpdate = false;
+        }
+      }
+    } catch (error) {
+      console.error('Error loading route:', error);
+    }
+  }
+
+  // Load statistics
+  async function loadStats() {
+    try {
+      const res = await fetch('/api/stats?hours=24');
+      const stats = await res.json();
+      
+      document.getElementById('stat-points').textContent = stats.total_points;
+      document.getElementById('stat-avg-speed').textContent = stats.avg_speed;
+      document.getElementById('stat-max-speed').textContent = stats.max_speed;
+      document.getElementById('stat-altitude').textContent = stats.avg_altitude;
+      document.getElementById('stat-satellites').textContent = stats.avg_satellites;
+    } catch (error) {
+      console.error('Error loading stats:', error);
+    }
+  }
+
+  // Load route and stats on startup
+  loadRoute();
+  loadStats();
+  
+  // Refresh route and stats every 30 seconds
+  setInterval(() => {
+    loadRoute();
+    loadStats();
+  }, 30000);
+
+  // Connect to WebSocket for live updates
+  const ws = new WebSocket('ws://' + window.location.host + '/ws/live');
+  
+  ws.onmessage = function(event) {
+    const data = JSON.parse(event.data);
+    
+    if (data.location && data.location.lat && data.location.lon) {
+      marker.setLatLng([data.location.lat, data.location.lon]);
+      
+      // Auto-center map only on first update
+      if (firstUpdate) {
+        map.setView([data.location.lat, data.location.lon], 15);
+        firstUpdate = false;
+      }
+      
+      // Format time and date
+      const timeStr = data.time.valid ? 
+        `${String(data.time.hour).padStart(2, '0')}:${String(data.time.minute).padStart(2, '0')}:${String(data.time.second).padStart(2, '0')}` : 
+        'N/A';
+      const dateStr = data.date.valid ? 
+        `${data.date.day}/${data.date.month}/${data.date.year}` : 
+        'N/A';
+      
+      marker.bindPopup(
+        "<b>🔴 Live GPS Data</b><br>" +
+        "Device: " + data.device_id + "<br>" +
+        "Time: " + timeStr + "<br>" +
+        "Date: " + dateStr + "<br>" +
+        "Speed: " + data.motion.speed_kmph.toFixed(1) + " km/h (" + data.motion.speed_mps.toFixed(1) + " m/s)<br>" +
+        "Course: " + data.motion.course_deg.toFixed(0) + "°<br>" +
+        "Altitude: " + data.altitude_m.toFixed(1) + " m<br>" +
+        "Satellites: " + data.satellites + "<br>" +
+        "HDOP: " + (data.hdop >= 0 ? data.hdop.toFixed(2) : 'N/A') + "<br>" +
+        "Location Valid: " + (data.location.valid ? '✓' : '✗')
+      ).openPopup();
+    }
+  };
+  
+  ws.onerror = function(error) {
+    console.error('WebSocket error:', error);
+  };
+  
+  ws.onclose = function() {
+    console.log('WebSocket closed, attempting to reconnect...');
+    setTimeout(() => location.reload(), 3000);
+  };
+</script>
+
+</body>
+</html>
